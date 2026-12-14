@@ -3,7 +3,11 @@ name: Fate Grand Order VerCode extractor tool
 on:
   workflow_dispatch:
   schedule:
-    - cron: '30 * * * *'
+    - cron: 30 00 * * *
+    - cron: 30 03 * * *
+    - cron: 30 12 * * *
+    - cron: 30 15 * * *
+      
   push:
     branches: [master]
 
@@ -36,7 +40,7 @@ jobs:
 
       - name: Set Up Java 21
         if: env.UPDATE == 'true'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -59,7 +63,7 @@ jobs:
 
       - name: Commit JP verCode Update
         if: env.UPDATE == 'true'
-        uses: EndBug/add-and-commit@v10
+        uses: EndBug/add-and-commit@v11
         with:
           pull: '--rebase --autostash'
           add: 'jp.json'
@@ -95,7 +99,7 @@ jobs:
 
       - name: Set Up Java 21
         if: env.UPDATE == 'true'
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -118,7 +122,7 @@ jobs:
 
       - name: Commit NA verCode Update
         if: env.UPDATE == 'true'
-        uses: EndBug/add-and-commit@v10
+        uses: EndBug/add-and-commit@v11
         with:
           pull: '--rebase --autostash'
           add: 'na.json'
