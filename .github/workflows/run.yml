@@ -3,132 +3,91 @@ name: Fate Grand Order VerCode extractor tool
 on:
   workflow_dispatch:
   schedule:
-    - cron: 30 00 * * *
-    - cron: 30 03 * * *
-    - cron: 30 12 * * *
-    - cron: 30 15 * * *
-      
-  push:
-    branches: [master]
+    - cron: "30 0 * * *"
+    - cron: "30 3 * * *"
+    - cron: "30 12 * * *"
+    - cron: "30 15 * * *"
+
+concurrency:
+  group: vercode-extractor
+  cancel-in-progress: false
 
 jobs:
-  jp:
+  extract:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      packages: write
       contents: write
+    strategy:
+      max-parallel: 1
+      matrix:
+        include:
+          - region: JP
+            package: com.aniplex.fategrandorder
+            json: jp.json
+            tool: v1.0.6
+          - region: NA
+            package: com.aniplex.fategrandorder.en
+            json: na.json
+            tool: v1.0.6
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y jq
-
-      - name: Fetch Latest JP Game Version
+      - name: Fetch Latest ${{ matrix.region }} Game Version
+        id: fetch
         run: |
-          VERSION=$(curl -s "https://gplay-ver.atlasacademy.workers.dev/?id=com.aniplex.fategrandorder")
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          VERSION=$(curl -fsS --retry 3 "https://gplay-ver.atlasacademy.workers.dev/?id=${{ matrix.package }}")
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+(\.[0-9]+)*$'; then
+            echo "Unexpected version response: '$VERSION'" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Compare with Stored JP Version
+      - name: Compare with Stored ${{ matrix.region }} Version
+        id: compare
         run: |
-          APP_VERSION=$(jq -r '.appVer' "jp.json")
-          if [ "$APP_VERSION" == "$VERSION" ]; then
-              echo "UPDATE=false" >> $GITHUB_ENV
+          APP_VERSION=$(jq -r '.appVer' "${{ matrix.json }}")
+          if [ "$APP_VERSION" = "${{ steps.fetch.outputs.version }}" ]; then
+            echo "update=false" >> "$GITHUB_OUTPUT"
           else
-              echo "UPDATE=true" >> $GITHUB_ENV
+            echo "update=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Set Up Java 21
-        if: env.UPDATE == 'true'
+        if: steps.compare.outputs.update == 'true'
         uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version: '21'
+          distribution: temurin
+          java-version: "21"
 
       - name: Download FGO-VCE Tool
-        if: env.UPDATE == 'true'
-        run: wget -O fgo-vce.jar "https://github.com/O-Isaac/FGO-VCE/releases/download/v1.0.51-beta/FGO-VCE-1.0-SNAPSHOT-jar-with-dependencies.jar"
+        if: steps.compare.outputs.update == 'true'
+        run: wget -O fgo-vce.jar "https://github.com/O-Isaac/FGO-VCE/releases/download/${{ matrix.tool }}/FGO-VCE-1.0-SNAPSHOT-jar-with-dependencies.jar"
 
-      - name: Download JP APK
-        if: env.UPDATE == 'true'
-        run: wget -O fate.xapk "https://fgo.bigcereal.com/apk/com.aniplex.fategrandorder.xapk"
+      - name: Download ${{ matrix.region }} APK
+        if: steps.compare.outputs.update == 'true'
+        run: wget -O fate.xapk "https://fgo.bigcereal.com/apk/${{ matrix.package }}.xapk"
 
-      - name: Extract JP verCode
-        if: env.UPDATE == 'true'
-        run: java -jar fgo-vce.jar -av ${{ env.VERSION }} -o jp.json -xa fate.xapk
+      - name: Extract ${{ matrix.region }} verCode
+        if: steps.compare.outputs.update == 'true'
+        run: |
+          java -jar fgo-vce.jar -av "${{ steps.fetch.outputs.version }}" -o "${{ matrix.json }}" -xa fate.xapk
+          jq -e --arg v "${{ steps.fetch.outputs.version }}" '.appVer == $v' "${{ matrix.json }}" > /dev/null
 
       - name: Set Commit Timestamp
-        if: env.UPDATE == 'true'
-        run: echo "DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
+        if: steps.compare.outputs.update == 'true'
+        id: ts
+        run: echo "date=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> "$GITHUB_OUTPUT"
 
-      - name: Commit JP verCode Update
-        if: env.UPDATE == 'true'
+      - name: Commit ${{ matrix.region }} verCode Update
+        if: steps.compare.outputs.update == 'true'
         uses: EndBug/add-and-commit@v11
         with:
-          pull: '--rebase --autostash'
-          add: 'jp.json'
+          pull: "--rebase --autostash"
+          add: ${{ matrix.json }}
           default_author: github_actions
-          message: '✨ Update for JP - Commit on ${{ env.DATE }} 🚀'
-
-  na:
-    needs: jp
-    runs-on: ubuntu-latest
-    permissions:
-      packages: write
-      contents: write
-    steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v7
-
-      - name: Install jq
-        run: sudo apt-get update && sudo apt-get install -y jq
-
-      - name: Fetch Latest NA Game Version
-        run: |
-          VERSION=$(curl -s "https://gplay-ver.atlasacademy.workers.dev/?id=com.aniplex.fategrandorder.en")
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
-
-      - name: Compare with Stored NA Version
-        run: |
-          APP_VERSION=$(jq -r '.appVer' "na.json")
-          if [ "$APP_VERSION" == "$VERSION" ]; then
-              echo "UPDATE=false" >> $GITHUB_ENV
-          else
-              echo "UPDATE=true" >> $GITHUB_ENV
-          fi
-
-      - name: Set Up Java 21
-        if: env.UPDATE == 'true'
-        uses: actions/setup-java@v6
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-
-      - name: Download FGO-VCE Tool
-        if: env.UPDATE == 'true'
-        run: wget -O fgo-vce.jar "https://github.com/O-Isaac/FGO-VCE/releases/download/v1.0.51-beta/FGO-VCE-1.0-SNAPSHOT-jar-with-dependencies.jar"
-
-      - name: Download NA APK
-        if: env.UPDATE == 'true'
-        run: wget -O fate.xapk "https://fgo.bigcereal.com/apk/com.aniplex.fategrandorder.en.xapk"
-
-      - name: Extract NA verCode
-        if: env.UPDATE == 'true'
-        run: java -jar fgo-vce.jar -av ${{ env.VERSION }} -o na.json -xa fate.xapk
-
-      - name: Set Commit Timestamp
-        if: env.UPDATE == 'true'
-        run: echo "DATE=$(date -u +"%Y-%m-%dT%H:%M:%SZ")" >> $GITHUB_ENV
-
-      - name: Commit NA verCode Update
-        if: env.UPDATE == 'true'
-        uses: EndBug/add-and-commit@v11
-        with:
-          pull: '--rebase --autostash'
-          add: 'na.json'
-          default_author: github_actions
-          message: '✨ Update for NA - Commit on ${{ env.DATE }} 🚀'
-
+          message: "✨ Update for ${{ matrix.region }} - Commit on ${{ steps.ts.outputs.date }} 🚀"
 
   workflow-keepalive:
     if: github.event_name == 'schedule'
